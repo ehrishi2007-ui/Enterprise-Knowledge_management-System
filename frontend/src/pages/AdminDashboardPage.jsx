@@ -30,6 +30,25 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     fetchDashboardData();
+
+    // Auto-refresh stats periodically and when switching back to the dashboard tab
+    const interval = setInterval(() => {
+      api.get('/announcements/admin/dashboard')
+        .then(res => setData(res.data))
+        .catch(() => {});
+    }, 10000);
+
+    const onFocus = () => {
+      api.get('/announcements/admin/dashboard')
+        .then(res => setData(res.data))
+        .catch(() => {});
+    };
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
   }, []);
 
   const quickNav = [

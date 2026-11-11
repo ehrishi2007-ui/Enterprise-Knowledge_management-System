@@ -7,6 +7,7 @@ path resolution issues when uvicorn is started from different directories."""
 import logging
 import os
 import re
+import socket
 from pathlib import Path
 from typing import List, Dict, Any, Optional, Tuple
 
@@ -46,17 +47,32 @@ class ChromaService:
         Tries HTTP client first (for Docker), falls back to PersistentClient
         using an ABSOLUTE path to prevent path resolution bugs.
         """
+        # Fast socket probe: only attempt HttpClient if port is actually listening
+        is_port_open = False
         try:
-            logger.info(f"Attempting ChromaDB HTTP connection at {settings.CHROMA_HOST}:{settings.CHROMA_PORT}")
-            self.client = chromadb.HttpClient(
-                host=settings.CHROMA_HOST,
-                port=settings.CHROMA_PORT,
-                settings=ChromaSettings(anonymized_telemetry=False)
-            )
-            self.client.heartbeat()
-            logger.info("Connected to ChromaDB HTTP server.")
-        except Exception as e:
-            logger.warning(f"ChromaDB HTTP connection failed ({e}). Using local PersistentClient.")
+            with socket.create_connection((settings.CHROMA_HOST, settings.CHROMA_PORT), timeout=0.5):
+                is_port_open = True
+        except (socket.timeout, ConnectionRefusedError, OSError):
+            is_port_open = False
+
+        if is_port_open:
+            try:
+                logger.info(f"Attempting ChromaDB HTTP connection at {settings.CHROMA_HOST}:{settings.CHROMA_PORT}")
+                self.client = chromadb.HttpClient(
+                    host=settings.CHROMA_HOST,
+                    port=settings.CHROMA_PORT,
+                    settings=ChromaSettings(anonymized_telemetry=False)
+                )
+                self.client.heartbeat()
+                logger.info("Connected to ChromaDB HTTP server.")
+            except Exception as e:
+                logger.warning(f"ChromaDB HTTP connection failed ({e}). Using local PersistentClient.")
+                self.client = None
+        else:
+            logger.info(f"ChromaDB HTTP port {settings.CHROMA_PORT} not open. Using local PersistentClient.")
+            self.client = None
+
+        if self.client is None:
             try:
                 # KEY FIX: Use absolute path from config instead of relative './chroma_data'
                 chroma_path = settings.CHROMA_DATA_PATH

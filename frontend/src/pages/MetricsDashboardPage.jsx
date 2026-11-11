@@ -84,7 +84,43 @@ export default function MetricsDashboardPage() {
     }
   }, [days]);
 
-  useEffect(() => { fetchAll(); }, [fetchAll]);
+  useEffect(() => { 
+    fetchAll();
+
+    const interval = setInterval(() => {
+      Promise.all([
+        api.get(`/metrics/summary?days=${days}`),
+        api.get(`/metrics/retrieval?days=${days}`),
+        api.get(`/metrics/generation?days=${days}`),
+        api.get(`/metrics/performance?days=${days}`),
+      ]).then(([s, r, g, p]) => {
+        setSummary(s.data);
+        setRetrieval(r.data);
+        setGeneration(g.data);
+        setPerformance(p.data);
+      }).catch(() => {});
+    }, 15000);
+
+    const onFocus = () => {
+      Promise.all([
+        api.get(`/metrics/summary?days=${days}`),
+        api.get(`/metrics/retrieval?days=${days}`),
+        api.get(`/metrics/generation?days=${days}`),
+        api.get(`/metrics/performance?days=${days}`),
+      ]).then(([s, r, g, p]) => {
+        setSummary(s.data);
+        setRetrieval(r.data);
+        setGeneration(g.data);
+        setPerformance(p.data);
+      }).catch(() => {});
+    };
+    window.addEventListener('focus', onFocus);
+
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [fetchAll, days]);
 
   // Build radar data for retrieval quality
   const retrievalRadar = summary ? [

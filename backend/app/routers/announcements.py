@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime, timezone, timedelta
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -78,9 +79,17 @@ async def get_admin_dashboard(
         docs_resp = supabase.table("documents").select("id, title", count="exact").execute()
         total_docs = docs_resp.count if hasattr(docs_resp, "count") and docs_resp.count is not None else len(docs_resp.data)
         
-        # Get total queries
+        # Get total queries (synced with AI metrics log)
+        try:
+            since_30d = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+            m_resp = supabase.table("metrics_log").select("id", count="exact").gte("created_at", since_30d).execute()
+            metrics_count = m_resp.count if hasattr(m_resp, "count") and m_resp.count is not None else (len(m_resp.data) if m_resp.data else 0)
+        except Exception:
+            metrics_count = 0
+
         msgs_resp = supabase.table("chat_messages").select("id", count="exact").eq("role", "user").execute()
-        total_queries = msgs_resp.count if hasattr(msgs_resp, "count") and msgs_resp.count is not None else len(msgs_resp.data)
+        chat_count = msgs_resp.count if hasattr(msgs_resp, "count") and msgs_resp.count is not None else (len(msgs_resp.data) if msgs_resp.data else 0)
+        total_queries = max(metrics_count, chat_count)
         
         # Calculate real average response time from assistant chat messages
         avg_resp = supabase.table("chat_messages").select("response_time_ms").eq("role", "assistant").execute()

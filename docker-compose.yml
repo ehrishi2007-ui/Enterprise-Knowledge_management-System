@@ -5,6 +5,7 @@ services:
       dockerfile: Dockerfile
     ports:
       - "8000:8000"
+      - "8008:8000"
     env_file:
       - ./backend/.env
     depends_on:

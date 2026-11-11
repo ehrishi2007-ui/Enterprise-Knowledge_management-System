@@ -35,7 +35,7 @@ class DocumentProcessor:
 
     def generate_content_with_fallback(self, contents: list, primary_model: Optional[str] = None):
         """Generate content with model fallbacks and network retries to survive DNS and quota glitches."""
-        candidates = [primary_model or settings.GEMINI_MODEL, "gemini-2.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.5-flash", "gemini-flash-latest"]
+        candidates = ["gemini-2.5-flash", "gemini-3.1-flash-lite", "gemini-flash-latest", "gemini-3.5-flash", primary_model or settings.GEMINI_MODEL]
         seen = set()
         unique_candidates = []
         for m in candidates:
