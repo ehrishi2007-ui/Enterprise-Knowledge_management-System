@@ -18,6 +18,7 @@ os.environ["GEMINI_API_KEY"] = "test-gemini"
 os.environ["ENVIRONMENT"] = "development"
 os.environ["CACHE_ENABLED"] = "true"
 os.environ["CACHE_TTL_HOURS"] = "24"
+os.environ["SCHEDULER_ENABLED"] = "false"
 
 import pytest  # noqa: E402
 
