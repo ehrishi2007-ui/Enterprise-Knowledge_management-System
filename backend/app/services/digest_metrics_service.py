@@ -689,6 +689,21 @@ def _compute_daily_trends(
     return trends
 
 
+def find_latest_activity_time(supabase) -> Optional[datetime]:
+    """Return the newest query timestamp across query_events, metrics_log, or chat_messages."""
+    candidates: List[datetime] = []
+    for table in ("query_events", "metrics_log", "chat_messages"):
+        rows = _safe_fetch(
+            lambda t=table: supabase.table(t).select("created_at").order("created_at", desc=True).limit(1).execute(),
+            f"{table}_latest",
+        )
+        if rows:
+            dt = _parse_iso(rows[0].get("created_at"))
+            if dt is not None:
+                candidates.append(dt)
+    return max(candidates) if candidates else None
+
+
 def compute_weekly_digest_metrics(
     supabase,
     *,

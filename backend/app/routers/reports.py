@@ -1,8 +1,9 @@
 """Admin-only endpoints for weekly digest reports and background job runs."""
 
 import logging
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse
@@ -10,6 +11,7 @@ from fastapi.responses import HTMLResponse
 from app.dependencies import get_supabase_client
 from app.middleware.auth import require_admin
 from app.services.digest_job_service import run_daily_threshold_alert, run_weekly_digest_job
+from app.services.digest_metrics_service import _in_window, _parse_iso, _safe_fetch, find_latest_activity_time
 from app.services.report_generator import (
     render_html_report,
     render_pdf_report,
@@ -42,14 +44,55 @@ def _fetch_report_or_404(supabase, report_id: str) -> Dict[str, Any]:
     return resp.data[0]
 
 
+def _resolve_reference_time(
+    supabase,
+    reference_date: Optional[str],
+    use_latest_activity: bool,
+) -> Optional[datetime]:
+    if reference_date:
+        raw = reference_date.strip()
+        if len(raw) == 10:
+            try:
+                d = date.fromisoformat(raw)
+                return datetime(d.year, d.month, d.day, 23, 59, 59, 999999, tzinfo=timezone.utc)
+            except ValueError:
+                raise HTTPException(status_code=400, detail="Invalid reference_date; expected YYYY-MM-DD or ISO-8601 datetime.")
+        dt = _parse_iso(raw)
+        if dt is None:
+            raise HTTPException(status_code=400, detail="Invalid reference_date; expected YYYY-MM-DD or ISO-8601 datetime.")
+        return dt
+
+    if use_latest_activity:
+        now = datetime.now(timezone.utc)
+        week_start = now - timedelta(days=7)
+        since_pad = (week_start - timedelta(days=1)).isoformat()
+        recent_qe = _safe_fetch(
+            lambda: supabase.table("query_events").select("created_at").gte("created_at", since_pad).execute(),
+            "recent_query_events",
+        )
+        recent_ml = _safe_fetch(
+            lambda: supabase.table("metrics_log").select("created_at").gte("created_at", since_pad).execute(),
+            "recent_metrics_log",
+        )
+        has_recent = any(_in_window(r.get("created_at"), week_start, now) for r in (recent_qe + recent_ml))
+        if not has_recent:
+            latest_dt = find_latest_activity_time(supabase)
+            if latest_dt is not None:
+                return latest_dt + timedelta(seconds=1)
+    return None
+
+
 @router.post("/weekly/run")
 async def trigger_weekly_digest(
     force: bool = Query(False, description="Re-generate report for an already-completed week (never re-sends email/webhook)."),
+    reference_date: Optional[str] = Query(None, description="Optional YYYY-MM-DD or ISO-8601 timestamp to anchor the 7-day window (for past data/demos)."),
+    use_latest_activity: bool = Query(False, description="If no queries exist in the last 7 days, anchor the window to the latest logged query."),
     current_user: dict = Depends(require_admin),
     supabase=Depends(get_supabase_client),
 ):
     """Admin only. Manually trigger the weekly digest job."""
-    result = run_weekly_digest_job(supabase, trigger="manual", force=force)
+    ref_time = _resolve_reference_time(supabase, reference_date, use_latest_activity)
+    result = run_weekly_digest_job(supabase, trigger="manual", reference_time=ref_time, force=force)
     if result.get("status") == "failed":
         raise HTTPException(status_code=500, detail=result.get("error") or "Weekly digest failed")
     return result

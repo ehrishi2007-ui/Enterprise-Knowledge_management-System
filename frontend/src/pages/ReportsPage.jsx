@@ -13,6 +13,7 @@ import {
   FileText,
   Mail,
   Send,
+  History,
 } from 'lucide-react';
 import api from '../lib/api';
 import { Card, Button, Badge, Modal, EmptyState, LoadingSpinner } from '../components/ui';
@@ -39,6 +40,8 @@ export default function ReportsPage() {
   const [error, setError] = useState(null);
   const [running, setRunning] = useState(false);
   const [showForceOption, setShowForceOption] = useState(false);
+  const [referenceDate, setReferenceDate] = useState('');
+  const [lastRunMode, setLastRunMode] = useState({ useLatest: false, date: '' });
 
   // Preview modal state
   const [previewReport, setPreviewReport] = useState(null);
@@ -67,10 +70,16 @@ export default function ReportsPage() {
     fetchData();
   }, [fetchData]);
 
-  const handleRunNow = async (force = false) => {
+  const handleRunNow = async (force = false, { useLatest = false, date = referenceDate } = {}) => {
     setRunning(true);
+    setLastRunMode({ useLatest, date });
     try {
-      const res = await api.post(`/admin/reports/weekly/run${force ? '?force=true' : ''}`);
+      const params = new URLSearchParams();
+      if (force) params.set('force', 'true');
+      if (date) params.set('reference_date', date);
+      else if (useLatest) params.set('use_latest_activity', 'true');
+      const qs = params.toString();
+      const res = await api.post(`/admin/reports/weekly/run${qs ? `?${qs}` : ''}`);
       const data = res.data || {};
       if (data.already_ran || data.status === 'skipped') {
         toast(data.message || 'Weekly digest already ran for this week.', { icon: 'ℹ️' });
@@ -152,12 +161,30 @@ export default function ReportsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            value={referenceDate}
+            onChange={(e) => setReferenceDate(e.target.value)}
+            title="Optional week end-date to generate from past queries"
+            aria-label="Target week end date"
+            className="text-xs border border-[var(--color-border)] rounded-lg px-2.5 py-1.5 bg-[var(--color-surface)] text-[var(--color-text)] focus:outline-none focus:ring-2 focus:ring-teal/40"
+          />
           <Button onClick={fetchData} variant="secondary" icon={RefreshCw} size="sm" disabled={loading}>
             Refresh
           </Button>
+          <Button
+            onClick={() => handleRunNow(false, { useLatest: true, date: '' })}
+            variant="secondary"
+            icon={History}
+            size="sm"
+            loading={running}
+            title="Generate digest anchored to the latest week with logged queries"
+          >
+            Run Past Week
+          </Button>
           {showForceOption && (
             <Button
-              onClick={() => handleRunNow(true)}
+              onClick={() => handleRunNow(true, lastRunMode)}
               variant="outline"
               size="sm"
               loading={running}
@@ -167,7 +194,7 @@ export default function ReportsPage() {
             </Button>
           )}
           <Button onClick={() => handleRunNow(false)} variant="primary" icon={Play} size="sm" loading={running}>
-            Run Now
+            {referenceDate ? `Run (${referenceDate})` : 'Run Now'}
           </Button>
         </div>
       </div>

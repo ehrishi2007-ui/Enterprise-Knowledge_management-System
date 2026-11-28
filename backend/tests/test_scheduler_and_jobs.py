@@ -238,3 +238,57 @@ def test_admin_reports_endpoints_auth_and_end_to_end(fake_db, tmp_path, monkeypa
         assert tc.get("/api/admin/reports/does-not-exist", headers=admin_hdr).status_code == 404
     finally:
         app.dependency_overrides.clear()
+
+
+def test_weekly_run_supports_past_reference_date_and_latest_activity(fake_db, tmp_path, monkeypatch):
+    from app.dependencies import get_supabase_client
+    from app.main import app
+
+    # Seed historical October queries only in metrics_log (no current-week activity)
+    fake_db.tables["query_events"] = []
+    fake_db.tables["metrics_log"] = [
+        {
+            "id": "old-1", "message_id": "m-old-1", "user_id": "u-old",
+            "question": "What is CDC Score?", "precision_at_k": 0.75, "recall_at_k": 1.0,
+            "mrr": 1.0, "hit_at_k": True, "faithfulness": 0.88, "ragas_status": "done",
+            "retrieved_chunk_count": 4, "response_time_ms": 1200, "had_error": False,
+            "created_at": "2026-10-25T11:49:12+00:00",
+        },
+        {
+            "id": "old-2", "message_id": "m-old-2", "user_id": "u-old",
+            "question": "Attendance rule?", "precision_at_k": 0.50, "recall_at_k": 0.8,
+            "mrr": 1.0, "hit_at_k": True, "faithfulness": 0.90, "ragas_status": "done",
+            "retrieved_chunk_count": 3, "response_time_ms": 1000, "had_error": False,
+            "created_at": "2026-10-24T10:00:00+00:00",
+        },
+    ]
+    monkeypatch.setattr(settings, "REPORTS_OUTPUT_DIR", str(tmp_path))
+    monkeypatch.setattr(settings, "SMTP_HOST", "")
+    monkeypatch.setattr(settings, "RESEND_API_KEY", "")
+    monkeypatch.setattr(settings, "WEBHOOK_URL", "")
+    app.dependency_overrides[get_supabase_client] = lambda: fake_db
+
+    try:
+        tc = TestClient(app)
+        admin_hdr = {"Authorization": "Bearer demo-token-admin"}
+
+        # Invalid date format -> 400
+        assert tc.post("/api/admin/reports/weekly/run?reference_date=bad-date", headers=admin_hdr).status_code == 400
+
+        # Auto-anchor to latest past activity -> builds 2026-W43 with the 2 historical queries
+        res_latest = tc.post("/api/admin/reports/weekly/run?use_latest_activity=true", headers=admin_hdr)
+        assert res_latest.status_code == 200
+        body = res_latest.json()
+        assert body["status"] == "completed"
+        assert body["week_key"] == "2026-W43"
+
+        detail = tc.get(f"/api/admin/reports/{body['report_id']}", headers=admin_hdr).json()
+        assert detail["metrics_json"]["adoption"]["total_queries"]["current"] == 2
+        assert detail["metrics_json"]["quality"]["faithfulness"]["current"] == 0.89
+
+        # Explicit reference_date for same week -> idempotent skip unless force=true
+        res_date = tc.post("/api/admin/reports/weekly/run?reference_date=2026-10-25", headers=admin_hdr)
+        assert res_date.status_code == 200
+        assert res_date.json()["status"] == "skipped" and res_date.json()["already_ran"] is True
+    finally:
+        app.dependency_overrides.clear()
