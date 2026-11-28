@@ -19,7 +19,7 @@
 
 EKMS lets you upload your own PDFs, scanned documents, Word files, and images and turns them into a private AI assistant that understands roles and departments. It combines hybrid retrieval (dense vectors + BM25) with Google Gemini, and answers **only** from your verified documents. If the answer isn't in them, it says so instead of guessing.
 
-> **Project Origin & Capstone Submission:** EKMS originally started as an academic project (core Hybrid RAG Q&A, multi-modal Vision OCR ingestion, RBAC, and evaluation dashboard). The production operations layer—access-scoped `query_cache`, per-query & security audit logging (`query_events`, `audit_events`), `APScheduler` cron jobs, `ReportLab` PDF / HTML weekly digest reports with `matplotlib` charts, daily threshold alerts, Admin **Reports** UI, and the 58-test `pytest` suite—was added for the **FlyRank Backend AI Engineering Intern Capstone** (*Your 10x Solution* — see [My 10x Solution - Sai Jyothi Rishitha .P.md](My%2010x%20Solution%20-%20Sai%20Jyothi%20Rishitha%20.P.md)).
+> *Note: EKMS started as an academic RAG project and was later extended with the operations, caching, and automated reporting layer as a FlyRank Backend AI Engineering Intern Capstone.*
 
 ## ✨ Features
 
@@ -95,9 +95,9 @@ flowchart LR
 | Reporting | ReportLab (PDF), Matplotlib (trend charts), HTML/CSS, SMTP / Resend / Webhooks |
 | Database / Auth / Storage | Supabase PostgreSQL + RLS |
 
-### Capstone Concepts Implemented (7/7 Core)
+### Core System Components
 
-| Concept | Where It Lives in the Code |
+| Component | Where It Lives in the Code |
 | --- | --- |
 | **API endpoints** | [`backend/app/routers/`](backend/app/routers) (`chat.py`, `documents.py`, `metrics.py`, `reports.py`, etc.) with Pydantic validation & HTTP status codes |
 | **Database** | [`supabase/migrations/`](supabase/migrations) (`001`–`012`: `documents`, `chat_messages`, `query_cache`, `query_events`, `audit_events`, `reports`, `job_runs`) |
@@ -212,7 +212,7 @@ This populates two sample policy documents, demo query telemetry across 2 weeks,
 2. Open **Ask AI**, ask *"What is the annual leave policy?"*, then ask it a second time—the second response returns from `query_cache` (`cached: true`) without calling Gemini again.
 3. Open **AI Metrics** (`/admin/metrics`) to inspect Precision@K, Faithfulness, latency, and throughput.
 4. Open **Reports** (`/admin/reports`), click **Run Now** (or **Run Past Week** for historical query data), then click **View** to inspect the HTML digest and **PDF** to download the ReportLab PDF.
-5. *(10x impact)* Repeated cached answers drop from multi-second LLM calls (~4–6 s) to ~20 ms, and weekly operations reporting goes from hours of manual log review to a single scheduled/one-click digest.
+5. *(Performance impact)* Repeated cached answers drop from multi-second LLM calls (~4–6 s) to ~20 ms, and weekly operations reporting goes from hours of manual log review to a single scheduled/one-click digest.
 
 ## 📅 Weekly Operations Digest & How to Trigger
 
