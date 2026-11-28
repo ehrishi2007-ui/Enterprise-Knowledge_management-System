@@ -38,6 +38,14 @@ class Settings(BaseSettings):
     # Answer cache
     CACHE_ENABLED: bool = True
     CACHE_TTL_HOURS: float = 24.0
+
+    # Weekly digest metrics & thresholds
+    MINUTES_SAVED_PER_QUERY: float = 5.0
+    DIGEST_MIN_FAITHFULNESS: float = 0.70
+    DIGEST_MIN_PRECISION_AT_K: float = 0.50
+    DIGEST_MAX_ERROR_RATE: float = 0.05
+    DIGEST_MIN_CITATION_RATE: float = 0.80
+    DIGEST_STALE_DOCUMENT_DAYS: int = 90
     
     @property
     def cors_origins_list(self) -> List[str]:
