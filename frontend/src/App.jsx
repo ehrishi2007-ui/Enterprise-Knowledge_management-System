@@ -22,6 +22,7 @@ import BookmarksPage from './pages/BookmarksPage';
 import FeedbackPage from './pages/FeedbackPage';
 import SettingsPage from './pages/SettingsPage';
 import MetricsDashboardPage from './pages/MetricsDashboardPage';
+import ReportsPage from './pages/ReportsPage';
 
 function AppLayout({ children }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -49,6 +50,7 @@ function AppLayout({ children }) {
       feedback: 'Feedback & Analytics',
       settings: 'System Configuration',
       metrics: 'AI Evaluation Metrics',
+      reports: 'Weekly Digest Reports',
     };
     return titles[page] || (page.charAt(0).toUpperCase() + page.slice(1));
   };
@@ -112,6 +114,7 @@ function AppRoutes() {
                 <Route path="feedback"    element={<FeedbackPage />} />
                 <Route path="settings"    element={<SettingsPage />} />
                 <Route path="metrics"     element={<MetricsDashboardPage />} />
+                <Route path="reports"     element={<ReportsPage />} />
                 <Route path="*"           element={<Navigate to="dashboard" replace />} />
               </Routes>
             </AppLayout>

@@ -5,7 +5,7 @@ import { ROLE_CONFIG } from '../../lib/constants';
 import { 
   LayoutDashboard, Users, FileText, 
   Settings, Bot, Search, BookOpen, Bookmark, LogOut, 
-  ChevronLeft, ChevronRight, GraduationCap, BarChart2
+  ChevronLeft, ChevronRight, GraduationCap, BarChart2, ClipboardList
 } from 'lucide-react';
 
 export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }) {
@@ -18,6 +18,7 @@ export default function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose
     { name: 'Documents',   to: '/admin/documents', icon: FileText },
     { name: 'Members',     to: '/admin/users',     icon: Users },
     { name: 'AI Metrics',  to: '/admin/metrics',   icon: BarChart2 },
+    { name: 'Reports',     to: '/admin/reports',   icon: ClipboardList },
     { name: 'Settings',    to: '/admin/settings',  icon: Settings },
   ];
 
