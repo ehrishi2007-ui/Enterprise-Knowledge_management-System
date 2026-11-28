@@ -33,6 +33,7 @@ class ChatResponse(BaseModel):
     conversation_id: UUID
     message_id: Optional[UUID] = None
     response_time_ms: int
+    cached: bool = False
 
 class ConversationSummary(BaseModel):
     id: UUID

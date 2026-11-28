@@ -13,6 +13,7 @@ from app.models.schemas import DocumentResponse, DocumentTagsUpdate, MessageResp
 from app.services.document_processor import document_processor
 from app.services.embedding_service import embedding_service
 from app.services.chroma_service import chroma_service
+from app.services.cache_service import query_cache
 
 router = APIRouter(tags=["Documents"])
 logger = logging.getLogger(__name__)
@@ -523,6 +524,9 @@ async def delete_document(
         # Delete from DB
         supabase.table("documents").delete().eq("id", document_id).execute()
 
+        # Drop cached answers that cite this document
+        query_cache.invalidate_document(supabase, document_id)
+
         # Remove from document_roles_map
         roles_map = get_doc_roles_map(supabase)
         if str(document_id) in roles_map:
@@ -559,6 +563,9 @@ async def update_tags(
             
         if update_data.allowed_roles is not None:
             set_doc_roles(supabase, document_id, update_data.allowed_roles)
+
+        # Access metadata may have changed: drop cached answers citing this document
+        query_cache.invalidate_document(supabase, document_id)
 
         if not update_payload:
             resp = supabase.table("documents").select("*").eq("id", document_id).execute()
@@ -628,6 +635,7 @@ async def reprocess_document(
             "chunk_count": chunk_count,
             "processing_status": "completed"
         }).eq("id", document_id).execute()
+        query_cache.invalidate_document(supabase, document_id)
 
         res_data = updated_resp.data[0]
         res_data["allowed_roles"] = allowed_roles
@@ -677,6 +685,7 @@ async def reprocess_unindexed_documents(
                     "chunk_count": len(chunks),
                     "processing_status": "completed"
                 }).eq("id", doc_id).execute()
+                query_cache.invalidate_document(supabase, doc_id)
                 reprocessed_count += 1
             except Exception as doc_err:
                 logger.error(f"Failed reprocessing document {doc_id} ({filename}): {doc_err}")
