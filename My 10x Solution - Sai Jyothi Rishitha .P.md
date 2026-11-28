@@ -3,6 +3,8 @@
 **Project:** Enterprise Knowledge Management System (EKMS) — RAG Assistant & Automated Operations Digest
 **Track:** FlyRank Internship · Backend Track · Capstone
 
+> **Project Background:** EKMS began as an academic project covering multi-modal document ingestion, Hybrid RAG (ChromaDB + BM25), RBAC, and an evaluation metrics dashboard. For the **FlyRank Backend AI Engineering Intern Capstone**, I designed and built the complete backend operations layer on top of it: an access-scoped answer cache (`query_cache`), per-query and security audit telemetry (`query_events`, `audit_events`), `APScheduler` weekly digest & daily threshold alert jobs with `job_runs` idempotency, automated `ReportLab` PDF + `matplotlib` HTML report generation and email/webhook delivery, an Admin **Reports** UI tab, and a 58-test offline `pytest` suite.
+
 ---
 
 ## 1. What Problem Am I Solving?
@@ -43,7 +45,7 @@ EKMS will **not** build a mobile app, multi-tenant billing/payment system, or an
 | 6 | **Caching logic** | Normalized + access-scoped `query_cache` with configurable TTL & document-level invalidation | `backend/app/services/cache_service.py` |
 | 7 | **LLM integration** | Gemini RAG Q&A with citations + Gemini executive summary with strict JSON validation, fallback, & `query_events` cost log | `backend/app/services/rag_pipeline.py`, `report_generator.py`, `query_log_service.py` |
 
-*(Additional capabilities: Hybrid RAG with citations, deterministic `pytest` suite with 57 tests, and React/Vite Admin Reports UI.)*
+*(Additional capabilities: Hybrid RAG with citations, deterministic `pytest` suite with 58 tests, and React/Vite Admin Reports UI.)*
 
 ---
 

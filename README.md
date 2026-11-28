@@ -19,7 +19,7 @@
 
 EKMS lets you upload your own PDFs, scanned documents, Word files, and images and turns them into a private AI assistant that understands roles and departments. It combines hybrid retrieval (dense vectors + BM25) with Google Gemini, and answers **only** from your verified documents. If the answer isn't in them, it says so instead of guessing.
 
-> **FlyRank Backend AI Engineering Intern Capstone:** This project (including its operations, caching, and automated weekly digest reporting layer) has been submitted as part of the **FlyRank Backend AI Engineering Intern Capstone** (*Your 10x Solution* — see [My 10x Solution - Sai Jyothi Rishitha .P.md](My%2010x%20Solution%20-%20Sai%20Jyothi%20Rishitha%20.P.md)).
+> **Project Origin & Capstone Submission:** EKMS originally started as an academic project (core Hybrid RAG Q&A, multi-modal Vision OCR ingestion, RBAC, and evaluation dashboard). The production operations layer—access-scoped `query_cache`, per-query & security audit logging (`query_events`, `audit_events`), `APScheduler` cron jobs, `ReportLab` PDF / HTML weekly digest reports with `matplotlib` charts, daily threshold alerts, Admin **Reports** UI, and the 58-test `pytest` suite—was added for the **FlyRank Backend AI Engineering Intern Capstone** (*Your 10x Solution* — see [My 10x Solution - Sai Jyothi Rishitha .P.md](My%2010x%20Solution%20-%20Sai%20Jyothi%20Rishitha%20.P.md)).
 
 ## ✨ Features
 
