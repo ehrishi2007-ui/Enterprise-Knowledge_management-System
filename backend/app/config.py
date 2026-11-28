@@ -46,10 +46,27 @@ class Settings(BaseSettings):
     DIGEST_MAX_ERROR_RATE: float = 0.05
     DIGEST_MIN_CITATION_RATE: float = 0.80
     DIGEST_STALE_DOCUMENT_DAYS: int = 90
+
+    # Report generation & delivery
+    REPORTS_OUTPUT_DIR: str = str(PROJECT_ROOT / "backend" / "generated_reports")
+    APP_BASE_URL: str = "http://localhost:5173"
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_USE_TLS: bool = True
+    SMTP_FROM_EMAIL: str = ""
+    RESEND_API_KEY: str = ""
+    REPORT_RECIPIENT_EMAILS: str = ""
+    WEBHOOK_URL: str = ""
     
     @property
     def cors_origins_list(self) -> List[str]:
         return [origin.strip() for origin in self.CORS_ORIGINS.split(",")]
+
+    @property
+    def report_recipients_list(self) -> List[str]:
+        return [e.strip() for e in self.REPORT_RECIPIENT_EMAILS.split(",") if e.strip()]
     
     model_config = SettingsConfigDict(
         env_file=(_ENV_FILE_PATH if _ENV_FILE_PATH.exists() else ".env", "backend/.env", ".env"),
