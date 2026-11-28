@@ -292,3 +292,18 @@ def test_weekly_run_supports_past_reference_date_and_latest_activity(fake_db, tm
         assert res_date.json()["status"] == "skipped" and res_date.json()["already_ran"] is True
     finally:
         app.dependency_overrides.clear()
+
+
+def test_seed_demo_data_populates_empty_db_and_is_idempotent(fake_db):
+    import seed_demo
+
+    r1 = seed_demo.seed_demo_data(fake_db, index_vectors=False)
+    assert r1["seeded"] is True
+    assert r1["documents_inserted"] == 2
+    assert r1["query_events_inserted"] == 9
+    assert len(fake_db.tables["audit_events"]) == 2
+
+    # Second run without --force detects existing data and skips cleanly
+    r2 = seed_demo.seed_demo_data(fake_db, index_vectors=False)
+    assert r2 == {"seeded": False, "reason": "existing_activity_present"}
+    assert len(fake_db.tables["query_events"]) == 9

@@ -93,6 +93,18 @@ flowchart LR
 | Reporting | ReportLab (PDF), Matplotlib (trend charts), HTML/CSS, SMTP / Resend / Webhooks |
 | Database / Auth / Storage | Supabase PostgreSQL + RLS |
 
+### Capstone Concepts Implemented (7/7 Core)
+
+| Concept | Where It Lives in the Code |
+| --- | --- |
+| **API endpoints** | [`backend/app/routers/`](backend/app/routers) (`chat.py`, `documents.py`, `metrics.py`, `reports.py`, etc.) with Pydantic validation & HTTP status codes |
+| **Database** | [`supabase/migrations/`](supabase/migrations) (`001`–`012`: `documents`, `chat_messages`, `query_cache`, `query_events`, `audit_events`, `reports`, `job_runs`) |
+| **Authentication** | [`backend/app/middleware/auth.py`](backend/app/middleware/auth.py) & [`audit_service.py`](backend/app/services/audit_service.py) (JWT auth, `require_admin`, RBAC chunk filtering, 401/403 audit log) |
+| **Background / cron jobs** | [`scheduler_service.py`](backend/app/services/scheduler_service.py), [`digest_job_service.py`](backend/app/services/digest_job_service.py), & FastAPI `BackgroundTasks` in [`chat.py`](backend/app/routers/chat.py) |
+| **Reporting (PDF & email)** | [`report_generator.py`](backend/app/services/report_generator.py) & [`report_delivery_service.py`](backend/app/services/report_delivery_service.py) (ReportLab PDF, HTML, Matplotlib charts, SMTP/Resend) |
+| **Caching logic** | [`cache_service.py`](backend/app/services/cache_service.py) (`query_cache` normalized + role/department-scoped TTL cache with document invalidation) |
+| **LLM integration** | [`rag_pipeline.py`](backend/app/services/rag_pipeline.py), [`report_generator.py`](backend/app/services/report_generator.py), & [`query_log_service.py`](backend/app/services/query_log_service.py) |
+
 ## 📊 Metrics
 
 Live numbers from the admin **AI Evaluation Metrics** dashboard as of **25 October 2026**, covering 53 queries over the last 30 days:
@@ -185,7 +197,20 @@ npm run dev   # http://localhost:5173
 > [!NOTE]
 > The Vite dev server proxies `/api` to port `8008`. If you use `docker-compose up -d --build` instead (backend on `8000`, ChromaDB on `8001`), update the proxy target in `frontend/vite.config.js`.
 
-**5. Add your documents.** Sign in as an admin, open **Documents**, and upload your own PDFs, DOCX, TXT, or images. EKMS ships without any documents; the assistant answers only from what you upload.
+**5. Seed demo data (optional on a fresh database).**
+```bash
+cd backend
+python seed_demo.py
+```
+This populates two sample policy documents, demo query telemetry across 2 weeks, and audit events (only when your database has no query history yet). Or sign in as an admin, open **Documents**, and upload your own PDFs, DOCX, TXT, or images.
+
+## ⏱️ 5-Minute Demo Path
+
+1. Open `http://localhost:5173` and click **Instant Demo -> Admin** (available when `ENVIRONMENT=development`).
+2. Open **Ask AI**, ask *"What is the annual leave policy?"*, then ask it a second time—the second response returns from `query_cache` (`cached: true`) without calling Gemini again.
+3. Open **AI Metrics** (`/admin/metrics`) to inspect Precision@K, Faithfulness, latency, and throughput.
+4. Open **Reports** (`/admin/reports`), click **Run Now** (or **Run Past Week** for historical query data), then click **View** to inspect the HTML digest and **PDF** to download the ReportLab PDF.
+5. *(10x impact)* Repeated cached answers drop from multi-second LLM calls (~4–6 s) to ~20 ms, and weekly operations reporting goes from hours of manual log review to a single scheduled/one-click digest.
 
 ## 📅 Weekly Operations Digest & How to Trigger
 
@@ -223,7 +248,14 @@ backend/
   app/          FastAPI routers, services, middleware, scheduler
   tests/        Pytest suite (answer cache, digest metrics, report generation, scheduler/API)
   evals/        Offline evaluation runner & golden dataset
+  seed_demo.py  One-command demo data seeder for fresh databases
 frontend/       React SPA (pages, components, context)
 supabase/       SQL migrations (001-012)
 docs/           Screenshots & sample generated PDF report
 ```
+
+## 🔮 Future Ideas
+
+- Multi-channel digest scheduling per department lead
+- Exportable CSV/JSON audit trail viewer in the Admin UI
+- Automated regression eval gate in CI against `backend/evals/golden_set.json`
