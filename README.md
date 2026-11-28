@@ -25,8 +25,10 @@ EKMS lets you upload your own PDFs, scanned documents, Word files, and images an
 - **Hybrid retrieval**: ChromaDB cosine similarity (65%) is combined with BM25 keyword scoring (35%), and chunks scoring below 0.48 are dropped
 - **Multi-modal ingestion**: digital, scanned, and hybrid PDFs, DOCX, TXT, and images (Gemini Vision OCR and figure captioning)
 - **Role-based access**: Supabase RLS, JWT middleware, and chunk-level department/role filtering
+- **Access-scoped answer cache**: Postgres-backed `query_cache` keyed by normalized question + role/department scope, configurable TTL, and automatic invalidation on document update/reprocess/delete
 - **Admin tools**: user, department, and role management, plus live AI settings (prompt, temperature, top-K, model)
 - **Evaluation dashboard**: live IR metrics, RAGAS scores, and latency for every query
+- **Weekly operations digest & alerts**: APScheduler-driven idempotent weekly HTML/PDF reports (ReportLab + matplotlib charts + Gemini executive summary), optional SMTP/Resend email & Slack/Discord webhooks, daily quality threshold alerts, and an Admin **Reports** history tab
 
 ## 📸 Screenshots
 
@@ -46,24 +48,49 @@ EKMS lets you upload your own PDFs, scanned documents, Word files, and images an
 ![AI Evaluation Metrics](docs/screenshots/eval-metrics.png)
 ![AI Evaluation Trends](docs/screenshots/eval-trends.png)
 
+**Admin Reports & Weekly Digest** *(add screenshots after capture)*
+<!-- Replace placeholders below with actual captures when ready -->
+![Admin Reports Tab](docs/screenshots/admin-reports.png)
+![Weekly Digest Report Preview](docs/screenshots/weekly-digest-preview.png)
+
 ## 🏗️ Architecture
 
 ```mermaid
 flowchart LR
-    U["React + Vite"] -->|"/api (JWT)"| B["FastAPI"]
+    U["React + Vite<br/>(Chat, Metrics & Admin Reports)"] -->|"/api (JWT / RBAC)"| B["FastAPI"]
+
+    subgraph RAG["Query & Retrieval Layer"]
+        B --> QC[("query_cache<br/>(TTL + Doc Invalidation)")]
+        B --> C[("ChromaDB + BM25")]
+        B --> E["all-MiniLM-L6-v2 (local)"]
+        B --> G["Google Gemini"]
+    end
+
+    subgraph OBS["Telemetry & Audit"]
+        B --> QE[("query_events & metrics_log")]
+        B --> AE[("audit_events (401/403 & Doc Ops)")]
+    end
+
+    subgraph OPS["Operations & Weekly Digest"]
+        SCH["APScheduler<br/>(Weekly Digest + Daily Alert)"] --> AGG["Digest Metrics Aggregator<br/>(7d vs Prev 7d SQL/Python)"]
+        QE --> AGG
+        AE --> AGG
+        AGG --> GEN["Report Generator<br/>(Gemini Summary + Matplotlib + ReportLab PDF/HTML)"]
+        GEN --> REP[("reports & job_runs<br/>(Idempotent per Week)")]
+        GEN --> DEL["Optional Delivery<br/>(SMTP / Resend / Slack / Discord)"]
+    end
+
     B --> DB[("Supabase PostgreSQL + RLS")]
-    B --> C[("ChromaDB + BM25")]
-    B --> E["all-MiniLM-L6-v2 (local)"]
-    B --> G["Google Gemini"]
 ```
 
 | Layer | Technology |
 | --- | --- |
 | Frontend | React 18, Vite, Tailwind CSS, Recharts |
-| Backend | FastAPI, LangChain |
+| Backend | FastAPI, LangChain, APScheduler |
 | LLM / Vision | Google Gemini (`gemini-flash-lite-latest` with failover) |
 | Retrieval | ChromaDB + `rank-bm25`, `all-MiniLM-L6-v2` embeddings |
-| Database / Auth / Storage | Supabase |
+| Reporting | ReportLab (PDF), Matplotlib (trend charts), HTML/CSS, SMTP / Resend / Webhooks |
+| Database / Auth / Storage | Supabase PostgreSQL + RLS |
 
 ## 📊 Metrics
 
@@ -88,17 +115,50 @@ Live numbers from the admin **AI Evaluation Metrics** dashboard as of **25 Octob
 
 **Prerequisites:** Python 3.11+, Node.js 18+, a Supabase project, and a Gemini API key.
 
-**1. Database.** Run `supabase/migrations/001` through `008` in order in the Supabase SQL editor.
+**1. Database.** Run `supabase/migrations/001` through `012` in order in the Supabase SQL editor (`009`–`012` add `query_cache`, `query_events`, `audit_events`, `documents.updated_at`, `reports`, and `job_runs`).
 
-**2. Environment variables**
+**2. Environment variables.** Copy [`backend/.env.example`](backend/.env.example) to `backend/.env` and fill in your credentials:
 
 `backend/.env`
 ```env
+# Required
 SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_ANON_KEY=...
 SUPABASE_SERVICE_ROLE_KEY=...
 SUPABASE_JWT_SECRET=...
 GEMINI_API_KEY=...
+
+# Answer cache (optional overrides)
+CACHE_ENABLED=true
+CACHE_TTL_HOURS=24
+
+# Weekly digest & threshold alerts (optional overrides)
+MINUTES_SAVED_PER_QUERY=5
+DIGEST_MIN_FAITHFULNESS=0.70
+DIGEST_MIN_PRECISION_AT_K=0.50
+DIGEST_MAX_ERROR_RATE=0.05
+DIGEST_MIN_CITATION_RATE=0.80
+DIGEST_STALE_DOCUMENT_DAYS=90
+REPORTS_OUTPUT_DIR=generated_reports
+APP_BASE_URL=http://localhost:5173
+
+# Scheduler (5-field cron)
+SCHEDULER_ENABLED=true
+SCHEDULER_TIMEZONE=UTC
+WEEKLY_DIGEST_CRON=0 8 * * mon
+DAILY_ALERT_ENABLED=true
+DAILY_ALERT_CRON=0 9 * * *
+
+# Optional delivery (leave blank to save reports locally/in DB without sending)
+REPORT_RECIPIENT_EMAILS=
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_USERNAME=
+SMTP_PASSWORD=
+SMTP_USE_TLS=true
+SMTP_FROM_EMAIL=
+RESEND_API_KEY=
+WEBHOOK_URL=
 ```
 
 `frontend/.env`
@@ -126,11 +186,39 @@ npm run dev   # http://localhost:5173
 
 **5. Add your documents.** Sign in as an admin, open **Documents**, and upload your own PDFs, DOCX, TXT, or images. EKMS ships without any documents; the assistant answers only from what you upload.
 
+## 📅 Weekly Operations Digest & How to Trigger
+
+The FastAPI process runs `APScheduler` automatically on startup (`WEEKLY_DIGEST_CRON`, default Mondays `08:00 UTC`, and `DAILY_ALERT_CRON`, default daily `09:00 UTC`). Runs are tracked in `job_runs` and are **idempotent per week/day** so reruns never send duplicate emails or webhooks.
+
+- **From the Admin UI**: Sign in as an admin, open **Reports** (`/admin/reports`), and click **Run Now** (if a report already exists for the current ISO week, use **Regenerate (No Email)** to rebuild it for demos without resending notifications). View HTML inline or download the PDF copy.
+- **Via API (Admin JWT required)**:
+  ```bash
+  # Run weekly digest for the current week (skips if already completed this week)
+  curl -X POST http://localhost:8008/api/admin/reports/weekly/run \
+    -H "Authorization: Bearer <ADMIN_JWT>"
+
+  # Force regenerate for demo (suppresses duplicate email/webhook delivery)
+  curl -X POST "http://localhost:8008/api/admin/reports/weekly/run?force=true" \
+    -H "Authorization: Bearer <ADMIN_JWT>"
+
+  # Run daily threshold alert check manually
+  curl -X POST http://localhost:8008/api/admin/reports/alerts/daily/run \
+    -H "Authorization: Bearer <ADMIN_JWT>"
+  ```
+- **Run tests & frontend build**:
+  ```bash
+  cd backend && pytest
+  cd frontend && npm run build
+  ```
+
 ## 📁 Project Structure
 
 ```
-backend/    FastAPI app (routers, services, auth)
-frontend/   React SPA (pages, components, context)
-supabase/   SQL migrations
-docs/       Screenshots
+backend/
+  app/          FastAPI routers, services, middleware, scheduler
+  tests/        Pytest suite (answer cache, digest metrics, report generation, scheduler/API)
+  evals/        Offline evaluation runner & golden dataset
+frontend/       React SPA (pages, components, context)
+supabase/       SQL migrations (001-012)
+docs/           Screenshots
 ```
