@@ -111,3 +111,11 @@ ehthumbs.db
 Desktop.ini
 $RECYCLE.BIN/
 *.log
+
+# ==========================================
+# Local Reference Documentation
+# ==========================================
+ARCHITECTURE_AND_USER_GUIDE.md
+EKMS_ARCHITECTURE_AND_USER_GUIDE.docx
+EKMS_PROJECT_BIBLE.docx
+PROJECT_BIBLE.md
