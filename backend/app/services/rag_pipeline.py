@@ -21,13 +21,60 @@ Do not extrapolate or use outside knowledge.
 Always cite your sources using the format [Document Name, Page X] when referencing facts.
 Keep your answers clear, concise, structured, and professional. Avoid unnecessary wordiness."""
 
+_PUBLIC_DEPARTMENTS = ("All", "General")
+
+
+def _as_list(value) -> List[str]:
+    """Chroma stores list metadata as comma-separated strings; normalise to a list."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [v.strip() for v in value.split(",") if v.strip()]
+    return [str(v).strip() for v in value if str(v).strip()]
+
+
+def is_chunk_permitted(meta: Dict[str, Any], user_role: Optional[str], user_department: Optional[str]) -> bool:
+    """Role + department access check for a retrieved chunk.
+
+    Mirrors the rule used by GET /documents/{id}/file, so the chat assistant can
+    never cite a document the user could not open directly. The stored
+    `is_public` flag is intentionally not trusted (legacy syncs set it to True
+    for every chunk); it is recomputed from department metadata instead.
+    """
+    if user_role == "admin":
+        return True
+
+    allowed_roles = _as_list(meta.get("allowed_roles", "All"))
+    if allowed_roles and "All" not in allowed_roles and user_role not in allowed_roles:
+        return False
+
+    doc_dept = meta.get("department") or "All"
+    allowed_depts = _as_list(meta.get("allowed_departments", "All"))
+    if not allowed_depts:
+        return True
+    if any(d in allowed_depts for d in _PUBLIC_DEPARTMENTS) or doc_dept in _PUBLIC_DEPARTMENTS:
+        return True
+    if user_department and (user_department in allowed_depts or user_department == doc_dept):
+        return True
+    return False
+
+
+def matches_department_filter(meta: Dict[str, Any], department_filter: Optional[str]) -> bool:
+    """Optional UI filter: keep the chosen department's documents plus org-wide ones."""
+    if not department_filter or department_filter == "All":
+        return True
+    doc_dept = meta.get("department") or "All"
+    allowed_depts = _as_list(meta.get("allowed_departments", "All"))
+    return doc_dept == department_filter or department_filter in allowed_depts or doc_dept in _PUBLIC_DEPARTMENTS
+
+
 class RAGPipeline:
     def __init__(self):
         self._cached_ai_settings: Optional[Dict[str, Any]] = None
         self._settings_cache_time: float = 0.0
         self._settings_ttl: float = 300.0  # Cache settings for 5 minutes to avoid DB round-trips
-        self._query_cache: Dict[str, Dict[str, Any]] = {}
-        self._max_cache_size: int = 200
+        # Answer caching lives in app.services.cache_service (DB-backed, access-scoped,
+        # invalidated on document changes). The pipeline itself is stateless per query.
 
     def get_ai_settings(self, supabase_client, force_refresh: bool = False) -> Dict[str, Any]:
         """Fetch AI settings with in-memory caching to eliminate per-request DB round-trips."""
@@ -82,17 +129,15 @@ class RAGPipeline:
         conversation_history: List[Dict[str, str]],
         user_department: str,
         supabase_client,
-        user_role: str = "employee"
+        user_role: str = "employee",
+        department_filter: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Execute the LangChain RAG pipeline with latency caching."""
+        """Execute the LangChain RAG pipeline.
+
+        user_department   -- the requesting user's own department (used for access control).
+        department_filter -- optional department the user chose to focus on (narrows results only).
+        """
         start_time = time.time()
-        cache_key = f"{user_role}:{user_department}:{question.strip().lower()}"
-        if not conversation_history and cache_key in self._query_cache:
-            cached_result = dict(self._query_cache[cache_key])
-            cached_result["response_time_ms"] = int((time.time() - start_time) * 1000)
-            cached_result["is_cached"] = True
-            logger.info(f"Cache HIT for query: '{question}' in {cached_result['response_time_ms']}ms")
-            return cached_result
 
         try:
             # 1. Fetch AI & RAG settings
@@ -116,35 +161,11 @@ class RAGPipeline:
             seen_signatures = set()
             for doc, score in candidate_docs_with_scores:
                 meta = doc.metadata or {}
-                doc_dept = meta.get("department", "All")
-                allowed_depts = meta.get("allowed_departments", "All")
-                allowed_roles = meta.get("allowed_roles", "All")
-                is_pub = meta.get("is_public", True)
 
-                # Check Role Permission
-                allowed_roles_list = [r.strip() for r in allowed_roles.split(",")] if isinstance(allowed_roles, str) else (allowed_roles or [])
-                is_role_permitted = (
-                    user_role == "admin" or
-                    "All" in allowed_roles_list or
-                    user_role in allowed_roles_list or
-                    not allowed_roles_list
-                )
-                if not is_role_permitted:
+                # RBAC: role + department access, then the optional user-chosen department filter
+                if not is_chunk_permitted(meta, user_role, user_department):
                     continue
-                
-                # Check Department Permission
-                if not user_department or user_department == "All" or user_role == "admin":
-                    is_dept_permitted = True
-                else:
-                    allowed_list = [d.strip() for d in allowed_depts.split(",")] if isinstance(allowed_depts, str) else (allowed_depts or [])
-                    is_dept_permitted = (
-                        is_pub or
-                        doc_dept in ["All", "General", user_department] or
-                        "All" in allowed_list or
-                        user_department in allowed_list
-                    )
-                
-                if not is_dept_permitted:
+                if not matches_department_filter(meta, department_filter):
                     continue
 
                 # Relevance score threshold: reject trailing low-relevance noise chunks (score < 0.48)
@@ -262,7 +283,7 @@ class RAGPipeline:
             response_time_ms = int((time.time() - start_time) * 1000)
             logger.info(f"LangChain RAG pipeline finished in {response_time_ms}ms with {len(sources)} sources.")
 
-            result_payload = {
+            return {
                 "answer": answer_text,
                 "sources": sources,
                 "response_time_ms": response_time_ms,
@@ -271,13 +292,6 @@ class RAGPipeline:
                     "retrieved_docs_with_scores": retrieved_docs_with_scores,
                 },
             }
-
-            if not conversation_history:
-                if len(self._query_cache) >= self._max_cache_size:
-                    self._query_cache.pop(next(iter(self._query_cache)))
-                self._query_cache[cache_key] = result_payload
-
-            return result_payload
             
         except Exception as e:
             logger.error(f"Error in LangChain RAG pipeline: {e}", exc_info=True)
