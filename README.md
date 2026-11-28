@@ -48,10 +48,11 @@ EKMS lets you upload your own PDFs, scanned documents, Word files, and images an
 ![AI Evaluation Metrics](docs/screenshots/eval-metrics.png)
 ![AI Evaluation Trends](docs/screenshots/eval-trends.png)
 
-**Admin Reports & Weekly Digest** *(add screenshots after capture)*
-<!-- Replace placeholders below with actual captures when ready -->
-![Admin Reports Tab](docs/screenshots/admin-reports.png)
-![Weekly Digest Report Preview](docs/screenshots/weekly-digest-preview.png)
+**Admin Reports & Weekly Digest**
+![Admin Reports Tab](docs/screenshots/admin-reports.jpg)
+![Weekly Digest Report Preview](docs/screenshots/weekly-digest-preview.jpg)
+
+> Sample generated PDF export: [weekly_digest_2026-W39.pdf](docs/sample-weekly-digest-2026-W39.pdf)
 
 ## 🏗️ Architecture
 
@@ -190,11 +191,15 @@ npm run dev   # http://localhost:5173
 
 The FastAPI process runs `APScheduler` automatically on startup (`WEEKLY_DIGEST_CRON`, default Mondays `08:00 UTC`, and `DAILY_ALERT_CRON`, default daily `09:00 UTC`). Runs are tracked in `job_runs` and are **idempotent per week/day** so reruns never send duplicate emails or webhooks.
 
-- **From the Admin UI**: Sign in as an admin, open **Reports** (`/admin/reports`), and click **Run Now** (if a report already exists for the current ISO week, use **Regenerate (No Email)** to rebuild it for demos without resending notifications). View HTML inline or download the PDF copy.
+- **From the Admin UI**: Sign in as an admin, open **Reports** (`/admin/reports`), and click **Run Now** (or **Run Past Week** / pick a target date to generate from historical queries; if a report already exists for that ISO week, use **Regenerate (No Email)** to rebuild it for demos without resending notifications). View HTML inline or download the PDF copy.
 - **Via API (Admin JWT required)**:
   ```bash
   # Run weekly digest for the current week (skips if already completed this week)
   curl -X POST http://localhost:8008/api/admin/reports/weekly/run \
+    -H "Authorization: Bearer <ADMIN_JWT>"
+
+  # Anchor to the latest week with logged activity (useful for demos with past data)
+  curl -X POST "http://localhost:8008/api/admin/reports/weekly/run?use_latest_activity=true" \
     -H "Authorization: Bearer <ADMIN_JWT>"
 
   # Force regenerate for demo (suppresses duplicate email/webhook delivery)
@@ -220,5 +225,5 @@ backend/
   evals/        Offline evaluation runner & golden dataset
 frontend/       React SPA (pages, components, context)
 supabase/       SQL migrations (001-012)
-docs/           Screenshots
+docs/           Screenshots & sample generated PDF report
 ```
