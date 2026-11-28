@@ -14,6 +14,7 @@ from app.services.document_processor import document_processor
 from app.services.embedding_service import embedding_service
 from app.services.chroma_service import chroma_service
 from app.services.cache_service import query_cache
+from app.services.audit_service import actor_fields, log_audit_event
 
 router = APIRouter(tags=["Documents"])
 logger = logging.getLogger(__name__)
@@ -237,6 +238,18 @@ async def upload_document(
             res_data["chunk_count"] = chunk_count
 
         res_data["allowed_roles"] = allowed_roles_list
+        actor_id, actor_role, actor_label = actor_fields(current_user)
+        log_audit_event(
+            supabase,
+            event_type="document_upload",
+            actor_id=actor_id,
+            actor_role=actor_role,
+            actor_label=actor_label,
+            resource_type="document",
+            resource_id=document_id,
+            resource_name=doc_title,
+            reason=processing_status,
+        )
         return DocumentResponse(**res_data)
     except HTTPException:
         raise
@@ -369,8 +382,32 @@ async def get_document(
             allowed = doc.get("allowed_departments") or ["All"]
             
             if "All" not in allowed and (not user_dept or user_dept not in allowed):
+                actor_id, actor_role, actor_label = actor_fields(current_user)
+                log_audit_event(
+                    supabase,
+                    event_type="access_denied",
+                    actor_id=actor_id,
+                    actor_role=actor_role,
+                    actor_label=actor_label,
+                    resource_type="document",
+                    resource_id=document_id,
+                    resource_name=doc.get("title"),
+                    reason="department_not_authorized",
+                )
                 raise HTTPException(status_code=403, detail="Access denied: Department not authorized")
             if "All" not in doc_roles and user_role not in doc_roles:
+                actor_id, actor_role, actor_label = actor_fields(current_user)
+                log_audit_event(
+                    supabase,
+                    event_type="access_denied",
+                    actor_id=actor_id,
+                    actor_role=actor_role,
+                    actor_label=actor_label,
+                    resource_type="document",
+                    resource_id=document_id,
+                    resource_name=doc.get("title"),
+                    reason="role_not_authorized",
+                )
                 raise HTTPException(status_code=403, detail="Access denied: Role not authorized")
                 
         return DocumentResponse(**doc)
@@ -415,6 +452,18 @@ async def get_document_file(
                 user_role in doc_roles
             )
             if not (is_dept_permitted and is_role_permitted):
+                actor_id, actor_role, actor_label = actor_fields(current_user)
+                log_audit_event(
+                    supabase,
+                    event_type="access_denied",
+                    actor_id=actor_id,
+                    actor_role=actor_role,
+                    actor_label=actor_label,
+                    resource_type="document",
+                    resource_id=document_id,
+                    resource_name=doc.get("title"),
+                    reason="document_access_denied",
+                )
                 raise HTTPException(status_code=403, detail="Access denied to this document")
                 
         storage_path = doc.get("storage_path") or f"{document_id}/{doc['filename']}"
@@ -527,6 +576,19 @@ async def delete_document(
         # Drop cached answers that cite this document
         query_cache.invalidate_document(supabase, document_id)
 
+        actor_id, actor_role, actor_label = actor_fields(current_user)
+        log_audit_event(
+            supabase,
+            event_type="document_delete",
+            actor_id=actor_id,
+            actor_role=actor_role,
+            actor_label=actor_label,
+            resource_type="document",
+            resource_id=document_id,
+            resource_name=doc.get("title") or doc.get("filename"),
+            reason="deleted",
+        )
+
         # Remove from document_roles_map
         roles_map = get_doc_roles_map(supabase)
         if str(document_id) in roles_map:
@@ -574,6 +636,19 @@ async def update_tags(
             doc = resp.data[0]
             roles_map = get_doc_roles_map(supabase)
             doc["allowed_roles"] = doc.get("allowed_roles") or update_data.allowed_roles or roles_map.get(str(document_id)) or ["All"]
+            if update_data.allowed_roles is not None:
+                actor_id, actor_role, actor_label = actor_fields(current_user)
+                log_audit_event(
+                    supabase,
+                    event_type="document_update",
+                    actor_id=actor_id,
+                    actor_role=actor_role,
+                    actor_label=actor_label,
+                    resource_type="document",
+                    resource_id=document_id,
+                    resource_name=doc.get("title"),
+                    reason="roles_updated",
+                )
             return DocumentResponse(**doc)
             
         resp = supabase.table("documents").update(update_payload).eq("id", document_id).execute()
@@ -583,6 +658,18 @@ async def update_tags(
         doc = resp.data[0]
         roles_map = get_doc_roles_map(supabase)
         doc["allowed_roles"] = doc.get("allowed_roles") or update_data.allowed_roles or roles_map.get(str(document_id)) or ["All"]
+        actor_id, actor_role, actor_label = actor_fields(current_user)
+        log_audit_event(
+            supabase,
+            event_type="document_update",
+            actor_id=actor_id,
+            actor_role=actor_role,
+            actor_label=actor_label,
+            resource_type="document",
+            resource_id=document_id,
+            resource_name=doc.get("title"),
+            reason="metadata_updated",
+        )
         return DocumentResponse(**doc)
     except HTTPException:
         raise
@@ -639,6 +726,18 @@ async def reprocess_document(
 
         res_data = updated_resp.data[0]
         res_data["allowed_roles"] = allowed_roles
+        actor_id, actor_role, actor_label = actor_fields(current_user)
+        log_audit_event(
+            supabase,
+            event_type="document_reprocess",
+            actor_id=actor_id,
+            actor_role=actor_role,
+            actor_label=actor_label,
+            resource_type="document",
+            resource_id=document_id,
+            resource_name=doc.get("title") or filename,
+            reason="reprocessed",
+        )
         return DocumentResponse(**res_data)
     except HTTPException:
         raise
@@ -686,6 +785,18 @@ async def reprocess_unindexed_documents(
                     "processing_status": "completed"
                 }).eq("id", doc_id).execute()
                 query_cache.invalidate_document(supabase, doc_id)
+                actor_id, actor_role, actor_label = actor_fields(current_user)
+                log_audit_event(
+                    supabase,
+                    event_type="document_reprocess",
+                    actor_id=actor_id,
+                    actor_role=actor_role,
+                    actor_label=actor_label,
+                    resource_type="document",
+                    resource_id=doc_id,
+                    resource_name=doc.get("title") or filename,
+                    reason="reprocessed_unindexed",
+                )
                 reprocessed_count += 1
             except Exception as doc_err:
                 logger.error(f"Failed reprocessing document {doc_id} ({filename}): {doc_err}")

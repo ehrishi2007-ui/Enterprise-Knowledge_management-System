@@ -3,12 +3,43 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import jwt, JWTError
 from app.config import settings
 from app.dependencies import get_supabase_client
+from app.services.audit_service import actor_fields, log_audit_event
 import uuid
 from typing import Optional
 
 security = HTTPBearer(auto_error=False)
 
-def verify_token(token: str) -> dict:
+
+def _audit_auth_event(
+    supabase,
+    event_type: str,
+    reason: str,
+    user: Optional[dict] = None,
+    resource_type: str = "auth",
+    resource_name: Optional[str] = None,
+) -> None:
+    try:
+        client = supabase if supabase is not None else get_supabase_client()
+        actor_id, actor_role, actor_label = actor_fields(user)
+        log_audit_event(
+            client,
+            event_type=event_type,
+            actor_id=actor_id,
+            actor_role=actor_role,
+            actor_label=actor_label,
+            resource_type=resource_type,
+            resource_name=resource_name,
+            reason=reason,
+        )
+    except Exception:
+        pass
+
+
+def verify_token(
+    token: str,
+    supabase=None,
+    resource_name: Optional[str] = None,
+) -> dict:
     """Decodes and verifies a Supabase JWT."""
     try:
         payload = jwt.decode(
@@ -19,15 +50,27 @@ def verify_token(token: str) -> dict:
         )
         return payload
     except JWTError as e:
+        _audit_auth_event(
+            supabase,
+            "auth_rejected",
+            "invalid_or_expired_token",
+            resource_name=resource_name,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=f"Invalid or expired token: {str(e)}",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-def get_user_from_raw_token(token: str) -> dict:
+
+def get_user_from_raw_token(
+    token: str,
+    supabase=None,
+    resource_name: Optional[str] = None,
+) -> dict:
     """Helper to authenticate and load user profile given a raw token string."""
     if not token:
+        _audit_auth_event(supabase, "auth_rejected", "missing_credentials", resource_name=resource_name)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing authentication credentials",
@@ -74,10 +117,11 @@ def get_user_from_raw_token(token: str) -> dict:
                 "is_active": True
             }
 
-    payload = verify_token(token)
+    payload = verify_token(token, supabase=supabase, resource_name=resource_name)
     
     user_id_str = payload.get("sub")
     if not user_id_str:
+        _audit_auth_event(supabase, "auth_rejected", "missing_sub", resource_name=resource_name)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token missing subject (sub)",
@@ -87,13 +131,14 @@ def get_user_from_raw_token(token: str) -> dict:
     try:
         user_id = uuid.UUID(user_id_str)
     except ValueError:
+        _audit_auth_event(supabase, "auth_rejected", "invalid_user_id", resource_name=resource_name)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid user ID format in token",
             headers={"WWW-Authenticate": "Bearer"},
         )
         
-    supabase = get_supabase_client()
+    supabase = supabase if supabase is not None else get_supabase_client()
     response = supabase.table("profiles").select("*").eq("id", str(user_id)).execute()
     
     if not response.data:
@@ -114,6 +159,19 @@ def get_user_from_raw_token(token: str) -> dict:
         user = response.data[0]
     
     if not user.get("is_active", True):
+        _audit_auth_event(
+            supabase,
+            "access_denied",
+            "inactive_account",
+            user={
+                "id": str(user_id),
+                "email": payload.get("email") or user.get("email"),
+                "role": user.get("role", "employee"),
+                "display_name": user.get("display_name", ""),
+            },
+            resource_type="auth",
+            resource_name=resource_name,
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account is inactive",
@@ -128,20 +186,35 @@ def get_user_from_raw_token(token: str) -> dict:
         "is_active": user.get("is_active", True)
     }
 
-def get_current_user(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)) -> dict:
+def get_current_user(
+    request: Request,
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
+    supabase = Depends(get_supabase_client),
+) -> dict:
     """Extracts token from Authorization header and retrieves user profile."""
     if not credentials or not credentials.credentials:
+        _audit_auth_event(
+            supabase,
+            "auth_rejected",
+            "missing_credentials",
+            resource_name=request.url.path,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Not authenticated",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    return get_user_from_raw_token(credentials.credentials)
+    return get_user_from_raw_token(
+        credentials.credentials,
+        supabase=supabase,
+        resource_name=request.url.path,
+    )
 
 def get_current_user_flexible(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(security),
-    token: Optional[str] = Query(None)
+    token: Optional[str] = Query(None),
+    supabase = Depends(get_supabase_client),
 ) -> dict:
     """Extracts token from either Authorization header or ?token= query param (for iframes/direct file streams)."""
     raw_token = None
@@ -159,17 +232,39 @@ def get_current_user_flexible(
         if settings.ENVIRONMENT == "development":
             raw_token = "demo-token-employee"
         else:
+            _audit_auth_event(
+                supabase,
+                "auth_rejected",
+                "missing_credentials",
+                resource_name=request.url.path,
+            )
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Not authenticated for file access",
                 headers={"WWW-Authenticate": "Bearer"},
             )
             
-    return get_user_from_raw_token(raw_token)
+    return get_user_from_raw_token(
+        raw_token,
+        supabase=supabase,
+        resource_name=request.url.path,
+    )
 
-def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
+def require_admin(
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+    supabase = Depends(get_supabase_client),
+) -> dict:
     """Requires the user to have the 'admin' role."""
     if current_user.get("role") != "admin":
+        _audit_auth_event(
+            supabase,
+            "access_denied",
+            "admin_required",
+            user=current_user,
+            resource_type="endpoint",
+            resource_name=request.url.path,
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Administrator privileges required",
@@ -177,6 +272,7 @@ def require_admin(current_user: dict = Depends(get_current_user)) -> dict:
     return current_user
 
 def require_upload_permission(
+    request: Request,
     current_user: dict = Depends(get_current_user),
     supabase = Depends(get_supabase_client)
 ) -> dict:
@@ -200,6 +296,14 @@ def require_upload_permission(
     if user_role in ["lecturer", "staff"]:
         return current_user
         
+    _audit_auth_event(
+        supabase,
+        "access_denied",
+        "upload_permission_required",
+        user=current_user,
+        resource_type="endpoint",
+        resource_name=request.url.path,
+    )
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
         detail=f"Upload privileges required. Your role ('{user_role}') does not have permission to upload documents.",
