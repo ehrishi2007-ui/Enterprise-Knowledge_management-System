@@ -15,6 +15,8 @@ from app.routers.announcements import router as announcements_router
 from app.routers.departments import router as departments_router
 from app.routers.roles import router as roles_router
 from app.routers.metrics import router as metrics_router
+from app.routers.reports import router as reports_router
+from app.services.scheduler_service import start_scheduler, stop_scheduler
 
 logger = logging.getLogger(__name__)
 
@@ -41,8 +43,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Could not connect to ChromaDB at startup: {e}")
     
+    try:
+        start_scheduler()
+    except Exception as e:
+        logger.warning(f"Could not start background scheduler: {e}")
+
     logger.info("EKMS API started successfully.")
     yield
+    stop_scheduler()
     logger.info("EKMS API shutting down.")
 
 app = FastAPI(
@@ -87,3 +95,4 @@ app.include_router(announcements_router, prefix="/api/announcements", tags=["Ann
 app.include_router(departments_router, prefix="/api/departments", tags=["Departments"])
 app.include_router(roles_router, prefix="/api/roles", tags=["Roles & Permissions"])
 app.include_router(metrics_router, prefix="/api/metrics", tags=["Metrics"])
+app.include_router(reports_router, prefix="/api/admin/reports", tags=["Admin Reports"])

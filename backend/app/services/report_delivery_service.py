@@ -171,3 +171,91 @@ def send_webhook_notification(
     except Exception as e:
         logger.warning(f"[ReportDelivery] Webhook post failed: {type(e).__name__}")
         return {"status": "failed", "error": f"{type(e).__name__}: {str(e)[:160]}"}
+
+
+def send_threshold_alert(
+    alerts: List[Dict[str, Any]],
+    *,
+    window_label: str = "Last 24 hours",
+) -> Dict[str, Any]:
+    """Send a lightweight daily threshold alert via webhook and/or email."""
+    if not alerts:
+        return {"email_status": "skipped", "webhook_status": "skipped", "reason": "no_alerts"}
+
+    base_url = (settings.APP_BASE_URL or "http://localhost:5173").rstrip("/")
+    admin_link = f"{base_url}/admin/reports"
+    lines = [f"**EKMS Daily Quality Alert ({window_label})**"]
+    for a in alerts:
+        lines.append(f"- {a.get('message', '')}")
+    lines.append(f"- Review metrics & reports: {admin_link}")
+    text = "\n".join(lines)
+
+    # Webhook delivery
+    webhook_status = "skipped"
+    url = (settings.WEBHOOK_URL or "").strip()
+    if url:
+        url_lower = url.lower()
+        payload = (
+            {"content": text}
+            if ("discord.com/api/webhooks" in url_lower or "discordapp.com/api/webhooks" in url_lower)
+            else {"text": text}
+        )
+        try:
+            resp = httpx.post(url, json=payload, timeout=15.0)
+            resp.raise_for_status()
+            webhook_status = "sent"
+        except Exception as e:
+            logger.warning(f"[ReportDelivery] Alert webhook failed: {type(e).__name__}")
+            webhook_status = "failed"
+
+    # Lightweight email delivery (no PDF attachment)
+    email_status = "skipped"
+    to_addrs = settings.report_recipients_list
+    from_email = (settings.SMTP_FROM_EMAIL or settings.SMTP_USERNAME or "").strip()
+    smtp_host = (settings.SMTP_HOST or "").strip()
+    resend_key = (settings.RESEND_API_KEY or "").strip()
+
+    if to_addrs and from_email and (smtp_host or resend_key):
+        subject = f"EKMS Daily Quality Alert — {window_label}"
+        import html as _html
+        html_items = "".join(f"<li>{_html.escape(str(a.get('message', '')))}</li>" for a in alerts)
+        html_body = (
+            f"<h3>EKMS Daily Quality Alert ({window_label})</h3>"
+            f"<ul>{html_items}</ul>"
+            f'<p><a href="{admin_link}">Open Admin Reports</a></p>'
+        )
+        try:
+            if smtp_host:
+                msg = EmailMessage()
+                msg["Subject"] = subject
+                msg["From"] = from_email
+                msg["To"] = ", ".join(to_addrs)
+                msg.set_content(text)
+                msg.add_alternative(html_body, subtype="html")
+                port = int(settings.SMTP_PORT or 587)
+                if port == 465:
+                    with smtplib.SMTP_SSL(smtp_host, port, timeout=20) as server:
+                        if settings.SMTP_USERNAME and settings.SMTP_PASSWORD:
+                            server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
+                        server.send_message(msg)
+                else:
+                    with smtplib.SMTP(smtp_host, port, timeout=20) as server:
+                        if settings.SMTP_USE_TLS:
+                            server.starttls()
+                        if settings.SMTP_USERNAME and settings.SMTP_PASSWORD:
+                            server.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD)
+                        server.send_message(msg)
+            else:
+                resp = httpx.post(
+                    "https://api.resend.com/emails",
+                    headers={"Authorization": f"Bearer {resend_key}"},
+                    json={"from": from_email, "to": to_addrs, "subject": subject, "html": html_body},
+                    timeout=20.0,
+                )
+                resp.raise_for_status()
+            email_status = "sent"
+        except Exception as e:
+            logger.warning(f"[ReportDelivery] Alert email failed: {type(e).__name__}")
+            email_status = "failed"
+
+    return {"email_status": email_status, "webhook_status": webhook_status}

@@ -59,6 +59,13 @@ class Settings(BaseSettings):
     RESEND_API_KEY: str = ""
     REPORT_RECIPIENT_EMAILS: str = ""
     WEBHOOK_URL: str = ""
+
+    # Scheduler (APScheduler)
+    SCHEDULER_ENABLED: bool = True
+    SCHEDULER_TIMEZONE: str = "UTC"
+    WEEKLY_DIGEST_CRON: str = "0 8 * * mon"
+    DAILY_ALERT_ENABLED: bool = True
+    DAILY_ALERT_CRON: str = "0 9 * * *"
     
     @property
     def cors_origins_list(self) -> List[str]:
